@@ -664,7 +664,7 @@ const AIChatWidget = ({ customers = [], isOpen = false, setIsOpen, onCreateCampa
                                     {/* Model indicator pill */}
                                     <div className="flex gap-1 mt-1 p-0.5 bg-indigo-50 dark:bg-slate-950 rounded-full w-fit">
                                         <span className="text-[9px] px-2.5 py-0.5 rounded-full font-bold uppercase bg-gradient-to-r from-indigo-500 to-violet-500 text-white shadow-sm">
-                                            Groq Llama 3.3
+                                            Groq IA
                                         </span>
                                     </div>
                                 </div>

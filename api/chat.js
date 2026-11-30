@@ -1,7 +1,16 @@
 /**
  * Vercel Serverless Function: POST /api/chat
- * Integración con Groq (Llama 3.3 70B) — Optimizado
+ * Integración con Groq — Optimizado
  */
+
+const DEFAULT_GROQ_MODELS = [
+    process.env.GROQ_MODEL,
+    'openai/gpt-oss-120b',
+    'openai/gpt-oss-20b',
+    'qwen/qwen3.8-27b'
+].filter((model, index, list) => Boolean(model) && list.indexOf(model) === index);
+
+const GROQ_API_URL = 'https://api.groq.com/openai/v1/chat/completions';
 
 // ── Retry helper for 429 rate-limit errors ──────────────────────────
 async function fetchWithRetry(url, options, maxRetries = 1) {
@@ -18,11 +27,56 @@ async function fetchWithRetry(url, options, maxRetries = 1) {
     }
 }
 
+class RateLimitError extends Error {
+    constructor(message) {
+        super(message);
+        this.statusCode = 429;
+    }
+}
+
+async function callGroqChat(apiKey, payload, stepLabel) {
+    let lastErrorDetails = '';
+    let lastStatus = 500;
+
+    for (const model of DEFAULT_GROQ_MODELS) {
+        const response = await fetchWithRetry(GROQ_API_URL, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${apiKey}`
+            },
+            body: JSON.stringify({ ...payload, model })
+        });
+
+        if (response.ok) {
+            return response.json();
+        }
+
+        if (response.status === 429) {
+            throw new RateLimitError('Demasiadas solicitudes. Espera unos segundos e intenta de nuevo.');
+        }
+
+        lastStatus = response.status;
+        lastErrorDetails = await response.text();
+
+        if (response.status === 404 && lastErrorDetails.includes('model_not_found')) {
+            console.warn(`⚠️ Modelo Groq "${model}" no disponible (${stepLabel}), probando respaldo...`);
+            continue;
+        }
+
+        throw new Error(`Groq API (${stepLabel}) status ${response.status}: ${lastErrorDetails}`);
+    }
+
+    throw new Error(`Groq API (${stepLabel}) status ${lastStatus}: ${lastErrorDetails}`);
+}
+
 // ── Prompt builders (dynamic date) ──────────────────────────────────
-function buildIntentPrompt() {
-    const now = new Date();
-    const todayReadable = now.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
-    const todayISO = now.toISOString().split('T')[0];
+function buildIntentPrompt(latestDbDate) {
+    const referenceDate = latestDbDate ? new Date(`${latestDbDate}T12:00:00`) : new Date();
+    const todayReadable = referenceDate.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+    const todayISO = latestDbDate || referenceDate.toISOString().split('T')[0];
+    const sixtyDaysAgo = new Date(referenceDate.getTime() - 60 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+    const ninetyDaysAgo = new Date(referenceDate.getTime() - 90 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
 
     return `You are a database query translation assistant for Punto Farma.
 Analyze the user's natural language question about customer RFM segments, purchases, and city locations, and extract the filtering parameters.
@@ -55,8 +109,8 @@ Fields to extract:
 - statsType: string (only when generalStats is true: "count" for simple counts, "breakdown_segment" for per-segment, "breakdown_city" for per-city, "full_summary" for everything. null when generalStats is false.)
 - dateFilter: object or null. Extract date ranges when mentioned.
   * startDate: "YYYY-MM-DD" or null. IMPORTANT: Today is ${todayReadable} (${todayISO}).
-    - For relative filters like "últimos 2 meses" (last 2 months), calculate the start date relative to Today (e.g. today minus 60 days -> ${new Date(now.getTime() - 60 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]}).
-    - If the user says "últimos meses" (last few months) without specifying a number, assume a default of the last 3 months (90 days) relative to Today.
+    - For relative filters like "últimos 2 meses" (last 2 months), calculate the start date relative to Today (e.g. today minus 60 days -> ${sixtyDaysAgo}).
+    - If the user says "últimos meses" (last few months) without specifying a number, assume a default of the last 3 months (90 days) relative to Today (e.g. ${ninetyDaysAgo}).
   * endDate: "YYYY-MM-DD" or null.
   * type: "no_purchase" (clients who did NOT buy) or "purchase" (clients who DID buy).
 `;
@@ -102,7 +156,7 @@ export default async function handler(req, res) {
     if (req.method === 'OPTIONS') return res.status(200).end();
     if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
 
-    const { message, getIntent, filteredData, customers, intent, history } = req.body;
+    const { message, getIntent, filteredData, customers, intent, history, latestDbDate } = req.body;
 
     // ── Validations ─────────────────────────────────────────────────
     if (!message) {
@@ -117,8 +171,6 @@ export default async function handler(req, res) {
         console.error('❌ GROQ_API_KEY is missing');
         return res.status(500).json({ success: false, error: 'La clave de API de Groq no está configurada.' });
     }
-
-    const groqUrl = 'https://api.groq.com/openai/v1/chat/completions';
 
     // ── Build conversation history array ────────────────────────────
     const historyMessages = [];
@@ -138,31 +190,17 @@ export default async function handler(req, res) {
             console.log(`🤖 Extrayendo intención para: "${message}"`);
 
             const intentMessages = [
-                { role: 'system', content: buildIntentPrompt() },
+                { role: 'system', content: buildIntentPrompt(latestDbDate) },
                 ...historyMessages,
                 { role: 'user', content: message }
             ];
 
-            const response = await fetchWithRetry(groqUrl, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
-                body: JSON.stringify({
-                    model: 'llama-3.3-70b-versatile',
-                    messages: intentMessages,
-                    response_format: { type: 'json_object' },
-                    temperature: 0.0
-                })
-            });
+            const data = await callGroqChat(apiKey, {
+                messages: intentMessages,
+                response_format: { type: 'json_object' },
+                temperature: 0.0
+            }, 'Intent');
 
-            if (!response.ok) {
-                if (response.status === 429) {
-                    return res.status(429).json({ success: false, error: 'Demasiadas solicitudes. Espera unos segundos e intenta de nuevo.' });
-                }
-                const errorDetails = await response.text();
-                throw new Error(`Groq API (Intent) status ${response.status}: ${errorDetails}`);
-            }
-
-            const data = await response.json();
             const jsonText = data.choices?.[0]?.message?.content;
             let parsedIntent = { segment: null, city: null, searchTerm: null, sku: null, generalStats: false, statsType: null };
             try {
@@ -203,25 +241,11 @@ No re-apliques filtros. El filtrado YA SE HIZO. Analiza la lista proporcionada.\
         ];
 
         console.log(`🤖 Generando respuesta final con Groq...`);
-        const response = await fetchWithRetry(groqUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
-            body: JSON.stringify({
-                model: 'llama-3.3-70b-versatile',
-                messages: chatMessages,
-                temperature: 0.2
-            })
-        });
+        const data = await callGroqChat(apiKey, {
+            messages: chatMessages,
+            temperature: 0.2
+        }, 'Chat');
 
-        if (!response.ok) {
-            if (response.status === 429) {
-                return res.status(429).json({ success: false, error: 'Demasiadas solicitudes. Espera unos segundos e intenta de nuevo.' });
-            }
-            const errorDetails = await response.text();
-            throw new Error(`Groq API status ${response.status}: ${errorDetails}`);
-        }
-
-        const data = await response.json();
         const replyText = data.choices?.[0]?.message?.content;
 
         if (!replyText) {
@@ -231,6 +255,9 @@ No re-apliques filtros. El filtrado YA SE HIZO. Analiza la lista proporcionada.\
         return res.status(200).json({ success: true, reply: replyText });
 
     } catch (error) {
+        if (error instanceof RateLimitError) {
+            return res.status(429).json({ success: false, error: error.message });
+        }
         console.error('❌ Error en endpoint de chat:', error);
         return res.status(500).json({
             success: false,

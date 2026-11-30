@@ -1,7 +1,7 @@
 import * as XLSX from 'xlsx';
 import { getGestorInfo } from '../config/gestores.js';
 import { getPurchaseExportColumns, orderMatchesProducts } from './purchaseActivity.js';
-import { appendReportFilters, buildLastGestorIndex, getExportableCustomers, getLastGestorExportColumns } from './excelExport.js';
+import { appendReportFilters, buildCustomExportRow, buildLastGestorIndex, getExportableCustomers, getLastGestorExportColumns } from './excelExport.js';
 
 // Helper to parse Excel file to JSON
 export const parseExcel = (file) => {
@@ -220,15 +220,23 @@ export const buildFrequencyWorkbook = (customers, activeQuery, options = {}) => 
             ? [activeQuery, options.purchaseFilter.productQuery].filter(Boolean).join(',') : activeQuery);
     const lastGestorByCustomer = options.lastGestorByCustomer
         || buildLastGestorIndex((customers || []).flatMap(customer => customer.orders || []));
-    const rows = contactableCustomers.map(customer => ({
-        'Cliente': customer.name || 'Sin nombre',
-        'Correo electrónico del cliente': customer.email || '',
-        'Celular del cliente': customer.phone || '',
-        'Identidad': customer.identity || '',
-        ...getLastGestorExportColumns(customer, lastGestorByCustomer),
-        'Total Gastado': customer.orders.reduce((acc, o) => acc + (parseFloat(o.totalAmount) || 0), 0).toFixed(2),
-        ...getPurchaseExportColumns(customer, options.purchaseFilter)
-    }));
+    const hasCustomFields = Array.isArray(options.selectedFields) && options.selectedFields.length > 0;
+    const rows = contactableCustomers.map(customer => (
+        hasCustomFields
+            ? {
+                ...buildCustomExportRow(customer, options.selectedFields, lastGestorByCustomer),
+                ...(options.purchaseFilter?.enabled ? getPurchaseExportColumns(customer, options.purchaseFilter) : {})
+            }
+            : {
+                'Cliente': customer.name || 'Sin nombre',
+                'Correo electrónico del cliente': customer.email || '',
+                'Celular del cliente': customer.phone || '',
+                'Identidad': customer.identity || '',
+                ...getLastGestorExportColumns(customer, lastGestorByCustomer),
+                'Total Gastado': customer.orders.reduce((acc, o) => acc + (parseFloat(o.totalAmount) || 0), 0).toFixed(2),
+                ...getPurchaseExportColumns(customer, options.purchaseFilter)
+            }
+    ));
 
     const worksheet = XLSX.utils.json_to_sheet(rows);
     const workbook = XLSX.utils.book_new();

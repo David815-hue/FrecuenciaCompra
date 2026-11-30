@@ -5,7 +5,7 @@ import { buildPurchaseHistory, emptyPurchaseFilter, filterCustomersByPurchaseAct
     getCustomerKey, getPurchaseMonth, previousMonthFilter, purchaseFilterError,
     resolvePurchaseFilterForSearch } from '../src/utils/purchaseActivity.js';
 import { buildFrequencyWorkbook, filterData } from '../src/utils/dataProcessing.js';
-import { buildLastGestorIndex, getExportableCustomers, getLastGestorExportColumns } from '../src/utils/excelExport.js';
+import { buildLastGestorIndex, getExportableCustomers, getLastGestorExportColumns, resolveSelectedExportFields } from '../src/utils/excelExport.js';
 
 const order = (name, date, sku = '100', gestor = 'Ana', channel = 'POS') => ({
     name, customerName: name, email: `${name}@example.test`, phone: '', orderDate: date,
@@ -201,4 +201,30 @@ test('compras sin gestor no borran la última atención identificada y los clien
     const customers = customersFrom(records);
     assert.equal(getLastGestorExportColumns(customers[0], index)['Último gestor'], 'Ana');
     assert.equal(getLastGestorExportColumns(customers[1], index)['Último gestor'], 'Sin gestor registrado');
+});
+
+test('Excel personalizado incluye solo los campos elegidos y traduce Ciudad y Segmento', () => {
+    const customers = [{
+        name: 'Bruno Torres',
+        phone: '87334569',
+        email: 'bruno@example.test',
+        identity: '0801199012345',
+        city: 'TEGUCIGALPA D.C.',
+        rfm: { segment: 'Champions', recency: 3, frequency: 2 },
+        orders: [
+            { ...order('Bruno Torres', '2026-10-01', '100', 'Ana'), city: 'TEGUCIGALPA D.C.' },
+            { ...order('Bruno Torres', '2026-11-15', '200', 'Bea'), city: 'TEGUCIGALPA D.C.' }
+        ]
+    }];
+
+    const selected = resolveSelectedExportFields(['name', 'phone', 'city', 'segment', 'topProduct', 'lastPurchaseDate']);
+    const workbook = buildFrequencyWorkbook(customers, '', { selectedFields: selected });
+    const rows = XLSX.utils.sheet_to_json(workbook.Sheets.Reporte);
+
+    assert.equal(rows.length, 1);
+    assert.deepEqual(Object.keys(rows[0]), ['Cliente', 'Celular del cliente', 'Ciudad', 'Segmento RFM', 'Producto principal', 'Última compra']);
+    assert.equal(rows[0].Ciudad, 'Tegucigalpa');
+    assert.equal(rows[0]['Segmento RFM'], 'Campeones');
+    assert.equal(rows[0]['Última compra'], '15/11/2026');
+    assert.ok(resolveSelectedExportFields(null).includes('city'));
 });

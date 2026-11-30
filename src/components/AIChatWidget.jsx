@@ -1,7 +1,9 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { Sparkles, MessageSquare, X, Send, Trash2, Loader2, Minimize2, ArrowRight, Download, PhoneCall } from 'lucide-react';
+import { Sparkles, MessageSquare, X, Send, Trash2, Loader2, Minimize2, ArrowRight, Download, PhoneCall, Check } from 'lucide-react';
 import { performRFMAnalysis } from '../utils/rfmAnalysis';
 import { exportToExcel } from '../utils/dataProcessing';
+import { DEFAULT_AI_EXPORT_FIELDS, EXPORT_FIELD_OPTIONS, resolveSelectedExportFields } from '../utils/excelExport';
+import { getPurchaseDateKey } from '../utils/purchaseActivity';
 import { motion, AnimatePresence } from 'framer-motion';
 
 const AIChatWidget = ({ customers = [], isOpen = false, setIsOpen, onCreateCampaign }) => {
@@ -49,6 +51,12 @@ const AIChatWidget = ({ customers = [], isOpen = false, setIsOpen, onCreateCampa
                         orders: [],
                         totalInvestment: 0
                     };
+                }
+                if (!map[key].city && order.city) {
+                    map[key].city = order.city;
+                }
+                if (map[key].identity === 'No se encontró' && order.identity) {
+                    map[key].identity = order.identity;
                 }
                 map[key].orders.push(order);
                 map[key].totalInvestment += (order.totalAmount || 0);
@@ -254,15 +262,16 @@ const AIChatWidget = ({ customers = [], isOpen = false, setIsOpen, onCreateCampa
                 let list = [...rawCustomersAnalyzed];
 
                 // 1. Filtrar por rango de fechas
-                if (intent.dateFilter && intent.dateFilter.startDate && intent.dateFilter.endDate) {
-                    const start = new Date(intent.dateFilter.startDate).getTime();
-                    const end = new Date(intent.dateFilter.endDate).getTime();
+                if (intent.dateFilter && (intent.dateFilter.startDate || intent.dateFilter.endDate)) {
+                    const startKey = intent.dateFilter.startDate || '';
+                    const endKey = intent.dateFilter.endDate || '';
                     const type = intent.dateFilter.type;
 
                     list = list.filter(c => {
                         const hasOrderInRange = c.orders.some(order => {
-                            const orderDate = new Date(order.orderDate).getTime();
-                            return orderDate >= start && orderDate <= end;
+                            const orderKey = getPurchaseDateKey(order.orderDate);
+                            if (!orderKey) return false;
+                            return (!startKey || orderKey >= startKey) && (!endKey || orderKey <= endKey);
                         });
 
                         if (type === 'no_purchase') {
@@ -470,10 +479,12 @@ const AIChatWidget = ({ customers = [], isOpen = false, setIsOpen, onCreateCampa
                     }
                 }
 
+                const resolvedFields = resolveSelectedExportFields(intent.exportFields);
                 setMessages(prev => [...prev, { 
                     role: 'assistant', 
                     text: finalReply,
-                    exportData: exportDataList.length > 0 ? exportDataList : undefined
+                    exportData: exportDataList.length > 0 ? exportDataList : undefined,
+                    selectedFields: exportDataList.length > 0 ? resolvedFields : undefined
                 }]);
             } else {
                 setMessages(prev => [...prev, { role: 'assistant', text: `❌ Error: ${data.error || 'No se pudo obtener respuesta.'}` }]);
@@ -488,6 +499,23 @@ const AIChatWidget = ({ customers = [], isOpen = false, setIsOpen, onCreateCampa
         } finally {
             setLoading(false);
         }
+    };
+
+    const toggleExportField = (msgIndex, fieldKey) => {
+        setMessages(prev => prev.map((m, i) => {
+            if (i !== msgIndex) return m;
+            const current = m.selectedFields || DEFAULT_AI_EXPORT_FIELDS;
+            const next = current.includes(fieldKey)
+                ? current.filter(k => k !== fieldKey)
+                : [...current, fieldKey];
+            return { ...m, selectedFields: next };
+        }));
+    };
+
+    const setMessageExportFields = (msgIndex, fields) => {
+        setMessages(prev => prev.map((m, i) => (
+            i === msgIndex ? { ...m, selectedFields: [...fields] } : m
+        )));
     };
 
     const handleClearChat = () => {
@@ -704,36 +732,103 @@ const AIChatWidget = ({ customers = [], isOpen = false, setIsOpen, onCreateCampa
                                         >
                                             {isUser ? msg.text : parseMarkdown(msg.text)}
 
-                                            {/* Excel Export & Campaign Creation Buttons */}
-                                            {!isUser && msg.exportData && msg.exportData.length > 0 && (
-                                                <div className="mt-2.5 flex flex-col gap-2 w-full">
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => {
-                                                            try {
-                                                                exportToExcel(msg.exportData, '');
-                                                            } catch (err) {
-                                                                console.error('Error al exportar Excel:', err);
-                                                                alert('Error al generar el archivo de Excel.');
-                                                            }
-                                                        }}
-                                                        className="flex items-center justify-center gap-1.5 w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-[10px] font-bold shadow-md hover:shadow-emerald-500/20 transition-all cursor-pointer border-none"
-                                                    >
-                                                        <Download size={12} className="animate-bounce" />
-                                                        Descargar lista en Excel ({msg.exportData.length} clientes)
-                                                    </button>
-                                                    {onCreateCampaign && (
+                                            {/* Excel Field Selection & Export / Campaign Creation Buttons */}
+                                            {!isUser && msg.exportData && msg.exportData.length > 0 && (() => {
+                                                const activeFields = msg.selectedFields ?? DEFAULT_AI_EXPORT_FIELDS;
+                                                return (
+                                                    <div className="mt-2.5 flex flex-col gap-2 w-full">
+                                                        <div className="rounded-xl bg-white/80 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 p-2.5">
+                                                            <div className="flex items-center justify-between gap-2 mb-2">
+                                                                <span className="text-[10px] font-bold text-slate-700 dark:text-slate-200">
+                                                                    Campos del Excel ({activeFields.length}/{EXPORT_FIELD_OPTIONS.length})
+                                                                </span>
+                                                                <div className="flex items-center gap-1.5 text-[9px] font-semibold">
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => setMessageExportFields(idx, EXPORT_FIELD_OPTIONS.map(f => f.key))}
+                                                                        className="text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer bg-transparent border-none p-0"
+                                                                    >
+                                                                        Todos
+                                                                    </button>
+                                                                    <span className="text-slate-300 dark:text-slate-600">·</span>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => setMessageExportFields(idx, DEFAULT_AI_EXPORT_FIELDS)}
+                                                                        className="text-slate-500 dark:text-slate-400 hover:underline cursor-pointer bg-transparent border-none p-0"
+                                                                    >
+                                                                        Básicos
+                                                                    </button>
+                                                                    <span className="text-slate-300 dark:text-slate-600">·</span>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => setMessageExportFields(idx, [])}
+                                                                        className="text-rose-500 dark:text-rose-400 hover:underline cursor-pointer bg-transparent border-none p-0"
+                                                                    >
+                                                                        Ninguno
+                                                                    </button>
+                                                                </div>
+                                                            </div>
+                                                            <div className="grid grid-cols-2 gap-1.5">
+                                                                {EXPORT_FIELD_OPTIONS.map(field => {
+                                                                    const checked = activeFields.includes(field.key);
+                                                                    return (
+                                                                        <label
+                                                                            key={field.key}
+                                                                            className={`flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[10px] font-medium cursor-pointer select-none transition-colors ${checked
+                                                                                ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200'
+                                                                                : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400'
+                                                                                }`}
+                                                                        >
+                                                                            <input
+                                                                                type="checkbox"
+                                                                                checked={checked}
+                                                                                onChange={() => toggleExportField(idx, field.key)}
+                                                                                className="sr-only"
+                                                                            />
+                                                                            <span className={`w-3.5 h-3.5 rounded flex items-center justify-center shrink-0 border ${checked
+                                                                                ? 'bg-emerald-600 border-emerald-600 text-white'
+                                                                                : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-600'
+                                                                                }`}>
+                                                                                {checked && <Check size={9} strokeWidth={3} />}
+                                                                            </span>
+                                                                            <span className="truncate">{field.shortLabel}</span>
+                                                                        </label>
+                                                                    );
+                                                                })}
+                                                            </div>
+                                                        </div>
+
                                                         <button
                                                             type="button"
-                                                            onClick={() => onCreateCampaign(msg.exportData)}
-                                                            className="flex items-center justify-center gap-1.5 w-full py-2 px-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-[10px] font-bold shadow-md hover:shadow-indigo-500/20 transition-all cursor-pointer border-none"
+                                                            disabled={activeFields.length === 0}
+                                                            onClick={() => {
+                                                                try {
+                                                                    exportToExcel(msg.exportData, '', { selectedFields: activeFields });
+                                                                } catch (err) {
+                                                                    console.error('Error al exportar Excel:', err);
+                                                                    alert('Error al generar el archivo de Excel.');
+                                                                }
+                                                            }}
+                                                            className="flex items-center justify-center gap-1.5 w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-400 disabled:cursor-not-allowed text-white rounded-xl text-[10px] font-bold shadow-md hover:shadow-emerald-500/20 transition-all cursor-pointer border-none"
                                                         >
-                                                            <PhoneCall size={12} />
-                                                            Crear Campaña de Llamadas ({msg.exportData.length} clientes)
+                                                            <Download size={12} className={activeFields.length > 0 ? 'animate-bounce' : ''} />
+                                                            {activeFields.length === 0
+                                                                ? 'Selecciona al menos 1 campo para exportar'
+                                                                : `Descargar lista en Excel (${msg.exportData.length} clientes · ${activeFields.length} campos)`}
                                                         </button>
-                                                    )}
-                                                </div>
-                                            )}
+                                                        {onCreateCampaign && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => onCreateCampaign(msg.exportData)}
+                                                                className="flex items-center justify-center gap-1.5 w-full py-2 px-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-[10px] font-bold shadow-md hover:shadow-indigo-500/20 transition-all cursor-pointer border-none"
+                                                            >
+                                                                <PhoneCall size={12} />
+                                                                Crear Campaña de Llamadas ({msg.exportData.length} clientes)
+                                                            </button>
+                                                        )}
+                                                    </div>
+                                                );
+                                            })()}
                                         </div>
                                     </div>
                                 );

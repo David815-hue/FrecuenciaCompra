@@ -111,8 +111,13 @@ Fields to extract:
   * startDate: "YYYY-MM-DD" or null. IMPORTANT: Today is ${todayReadable} (${todayISO}).
     - For relative filters like "últimos 2 meses" (last 2 months), calculate the start date relative to Today (e.g. today minus 60 days -> ${sixtyDaysAgo}).
     - If the user says "últimos meses" (last few months) without specifying a number, assume a default of the last 3 months (90 days) relative to Today (e.g. ${ninetyDaysAgo}).
-  * endDate: "YYYY-MM-DD" or null.
+  * endDate: "YYYY-MM-DD" or null. When the user mentions a relative period up to today (like "últimos 5 meses"), set endDate to "${todayISO}".
   * type: "no_purchase" (clients who did NOT buy) or "purchase" (clients who DID buy).
+- exportFields: array of strings or null. Extract the columns/fields the user wants in their Excel report, ONLY when they explicitly mention desired fields/columns.
+  Allowed field keys: "name", "phone", "email", "identity", "city", "segment", "recency", "frequency", "monetary", "topProduct", "lastGestor", "lastPurchaseDate".
+  * If the user explicitly restricts columns (e.g. "solo nombre, teléfono y ciudad"), return ONLY those keys (e.g. ["name", "phone", "city"]).
+  * If the user asks to include/add specific fields to the report (e.g. "inclúyeme el campo ciudad", "con producto principal y segmento"), include the standard fields ["name", "phone", "email", "identity", "city", "segment", "monetary", "lastGestor", "lastPurchaseDate"] plus any additional requested keys.
+  * Otherwise return null.
 `;
 }
 
@@ -133,6 +138,7 @@ Instrucciones:
 5. Si no hay datos suficientes, acláralo amablemente.
 6. Moneda: Lempiras (L.).
 7. Si los datos tienen "truncated: true", significa que la lista fue recortada para mostrarte solo los mejores clientes por gasto. El campo "totalFilteredCount" indica cuántos clientes EN TOTAL cumplen los criterios del filtro (NO es el total de la base de datos). El campo "note" contiene una explicación que puedes parafrasear al usuario. Siempre di "X clientes cumplen los criterios" y "aquí te muestro los 15 principales por gasto", NUNCA digas "X clientes en la base de datos original".
+8. El frontend muestra debajo de tu respuesta casillas de selección (checks) para que el usuario elija exactamente qué columnas incluir en el Excel (Nombre, Teléfono, Correo, Identidad, Ciudad, Segmento, Recencia, Frecuencia, Total gastado, Producto principal, Último gestor y Última compra) antes de presionar el botón de descarga. Si el usuario pide agregar, quitar o elegir columnas para su Excel, indícale los campos marcados y recuérdale que puede marcar o desmarcar cualquier casilla debajo antes de descargar. Nunca le pidas copiar un CSV manual ni afirmes que el Excel trae columnas fijas distintas a las marcadas.
 `;
 
 // ── Segment & city name maps ────────────────────────────────────────
@@ -202,10 +208,10 @@ export default async function handler(req, res) {
             }, 'Intent');
 
             const jsonText = data.choices?.[0]?.message?.content;
-            let parsedIntent = { segment: null, city: null, searchTerm: null, sku: null, generalStats: false, statsType: null };
+            let parsedIntent = { segment: null, city: null, searchTerm: null, sku: null, generalStats: false, statsType: null, exportFields: null };
             try {
                 parsedIntent = JSON.parse(jsonText);
-            } catch (e) {
+            } catch {
                 console.error('Failed to parse intent JSON:', jsonText);
             }
 
@@ -226,6 +232,7 @@ El frontend ya pre-filtró la base de datos exactamente. Los datos JSON son la l
 - Búsqueda: ${intent.searchTerm || 'Cualquiera'}
 - SKU/Producto: ${intent.sku || 'Cualquiera'}
 - Rango de fechas: ${intent.dateFilter ? `${intent.dateFilter.type === 'no_purchase' ? 'Clientes SIN compras' : 'Clientes CON compras'} entre ${intent.dateFilter.startDate} y ${intent.dateFilter.endDate}` : 'Ninguno'}
+- Campos pre-marcados para Excel: ${Array.isArray(intent.exportFields) && intent.exportFields.length ? intent.exportFields.join(', ') : 'Estándar (incluye Nombre, Teléfono, Correo, Identidad, Ciudad, Segmento, Total Gastado, Último gestor, Última compra)'}
 
 No re-apliques filtros. El filtrado YA SE HIZO. Analiza la lista proporcionada.\n\n`;
         }

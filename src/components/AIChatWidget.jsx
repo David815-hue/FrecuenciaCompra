@@ -16,11 +16,14 @@ const AIChatWidget = ({ customers = [], isOpen = false, setIsOpen, onCreateCampa
     const [inputText, setInputText] = useState('');
     const [loading, setLoading] = useState(false);
 
-    const messagesEndRef = useRef(null);
+    const messageListRef = useRef(null);
 
-    // Auto-scroll to bottom of chat
+    // Auto-scroll to bottom of chat without scrolling ancestor containers
     const scrollToBottom = () => {
-        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+        const el = messageListRef.current;
+        if (el) {
+            el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+        }
     };
 
     useEffect(() => {
@@ -682,7 +685,7 @@ const AIChatWidget = ({ customers = [], isOpen = false, setIsOpen, onCreateCampa
                         className="w-[420px] h-[550px] bg-white dark:bg-slate-900/95 backdrop-blur-2xl border border-slate-200 dark:border-slate-800 shadow-[0_20px_60px_rgba(99,102,241,0.15),0_8px_24px_rgba(0,0,0,0.12)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.7)] rounded-[2rem] overflow-hidden flex flex-col"
                     >
                         {/* Header */}
-                        <div className="bg-gradient-to-r from-indigo-50 via-violet-50 to-purple-50 dark:from-slate-800/80 dark:via-slate-800/60 dark:to-slate-800/80 px-6 py-4 flex items-center justify-between border-b border-indigo-100 dark:border-slate-800">
+                        <div className="shrink-0 bg-gradient-to-r from-indigo-50 via-violet-50 to-purple-50 dark:from-slate-800/80 dark:via-slate-800/60 dark:to-slate-800/80 px-6 py-4 flex items-center justify-between border-b border-indigo-100 dark:border-slate-800">
                             <div className="flex items-center gap-3">
                                 <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 to-violet-500 flex items-center justify-center text-white shadow-md">
                                     <Sparkles size={18} />
@@ -716,7 +719,7 @@ const AIChatWidget = ({ customers = [], isOpen = false, setIsOpen, onCreateCampa
                         </div>
 
                         {/* Message List */}
-                        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4 custom-scrollbar bg-slate-50 dark:bg-slate-950/20">
+                        <div ref={messageListRef} className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-4 custom-scrollbar bg-slate-50 dark:bg-slate-950/20">
                             {messages.map((msg, idx) => {
                                 const isUser = msg.role === 'user';
                                 return (
@@ -774,7 +777,7 @@ const AIChatWidget = ({ customers = [], isOpen = false, setIsOpen, onCreateCampa
                                                                     return (
                                                                         <label
                                                                             key={field.key}
-                                                                            className={`flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[10px] font-medium cursor-pointer select-none transition-colors ${checked
+                                                                            className={`relative flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[10px] font-medium cursor-pointer select-none transition-colors ${checked
                                                                                 ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200'
                                                                                 : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400'
                                                                                 }`}
@@ -843,11 +846,10 @@ const AIChatWidget = ({ customers = [], isOpen = false, setIsOpen, onCreateCampa
                                 </div>
                             )}
 
-                            <div ref={messagesEndRef} />
                         </div>
 
                         {/* Input Area */}
-                        <form onSubmit={handleSendMessage} className="p-4 border-t border-slate-200 dark:border-slate-800 flex items-center gap-2 bg-white dark:bg-slate-900">
+                        <form onSubmit={handleSendMessage} className="shrink-0 p-4 border-t border-slate-200 dark:border-slate-800 flex items-center gap-2 bg-white dark:bg-slate-900">
                             <input
                                 type="text"
                                 value={inputText}
